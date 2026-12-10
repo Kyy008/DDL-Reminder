@@ -9,9 +9,12 @@ export default async function Home() {
     redirect("/login");
   }
 
+  // eslint-disable-next-line react-hooks/purity -- Sample the clock once for this authenticated request.
+  const initialServerNowMs = Date.now();
+
   return (
     <main className="h-[calc(100dvh-4rem)] overflow-hidden">
-      <TaskDashboard mode="manage" />
+      <TaskDashboard initialServerNowMs={initialServerNowMs} mode="manage" />
     </main>
   );
 }
