@@ -38,7 +38,10 @@ export async function GET() {
     ]
   });
 
-  return NextResponse.json({ tasks });
+  return NextResponse.json(
+    { tasks, serverNowMs: Date.now() },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function POST(request: Request) {

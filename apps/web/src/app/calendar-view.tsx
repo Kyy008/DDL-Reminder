@@ -3,9 +3,14 @@
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DeadlineStatus } from "@/lib/deadline";
+import {
+  beijingDateTimeFormatter,
+  beijingTimeFormatter,
+  getCalendarMonth,
+  toBeijingCalendarDate
+} from "@/lib/beijing-time";
+import { HOUR_MS, type DeadlineStatus } from "@/lib/deadline";
 
-const HOUR_MS = 60 * 60 * 1000;
 const TIMELINE_HALF_HOURS = 72;
 const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 const MONTH_SLIDE_DURATION_MS = 460;
@@ -41,12 +46,15 @@ export type CalendarTask = {
   hasDeadline: boolean;
 };
 
-export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
-  const [now, setNow] = useState(() => new Date());
-  const [centerMonth, setCenterMonth] = useState(() => {
-    const currentDate = new Date();
-    return new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-  });
+export default function CalendarView({
+  now,
+  tasks
+}: {
+  now: Date;
+  tasks: CalendarTask[];
+}) {
+  const today = toBeijingCalendarDate(now);
+  const [centerMonth, setCenterMonth] = useState(() => getCalendarMonth(today));
   const centerMonthRef = useRef(centerMonth);
   const [monthTransition, setMonthTransition] =
     useState<MonthTransition | null>(null);
@@ -56,12 +64,6 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
   const resumeFrameRef = useRef<number | null>(null);
   const transitionKeyRef = useRef(0);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000);
-
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(
     () => () => {
@@ -84,7 +86,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
         continue;
       }
 
-      const key = getDateKey(task.dueDate);
+      const key = getDateKey(toBeijingCalendarDate(task.dueDate));
       const tasksForDay = groupedTasks.get(key) ?? [];
       tasksForDay.push(task);
       groupedTasks.set(key, tasksForDay);
@@ -110,11 +112,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
   }
 
   function startMonthTransition(targetMonth: Date) {
-    const target = new Date(
-      targetMonth.getFullYear(),
-      targetMonth.getMonth(),
-      1
-    );
+    const target = getCalendarMonth(targetMonth);
     const current = centerMonthRef.current;
 
     if (isSameMonth(current, target)) {
@@ -168,11 +166,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
   }
 
   function navigateToMonth(targetMonth: Date) {
-    const target = new Date(
-      targetMonth.getFullYear(),
-      targetMonth.getMonth(),
-      1
-    );
+    const target = getCalendarMonth(targetMonth);
 
     if (monthTransitionRef.current) {
       queuedMonthRef.current = target;
@@ -187,26 +181,26 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
       queuedMonthRef.current ??
       monthTransitionRef.current?.target ??
       centerMonthRef.current;
-    navigateToMonth(addMonths(baseMonth, offset));
+    navigateToMonth(getCalendarMonth(baseMonth, offset));
   }
 
   const slideMonths = monthTransition
     ? monthTransition.direction === 1
       ? [
-          addMonths(centerMonth, -2),
-          addMonths(centerMonth, -1),
+          getCalendarMonth(centerMonth, -2),
+          getCalendarMonth(centerMonth, -1),
           centerMonth,
           monthTransition.target,
-          addMonths(monthTransition.target, 1)
+          getCalendarMonth(monthTransition.target, 1)
         ]
       : [
-          addMonths(monthTransition.target, -1),
+          getCalendarMonth(monthTransition.target, -1),
           monthTransition.target,
           centerMonth,
-          addMonths(centerMonth, 1),
-          addMonths(centerMonth, 2)
+          getCalendarMonth(centerMonth, 1),
+          getCalendarMonth(centerMonth, 2)
         ]
-    : [-2, -1, 0, 1, 2].map((offset) => addMonths(centerMonth, offset));
+    : [-2, -1, 0, 1, 2].map((offset) => getCalendarMonth(centerMonth, offset));
   const activeSlideIndex = monthTransition
     ? monthTransition.direction === 1
       ? 3
@@ -223,7 +217,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
           <YearMonthPicker
             month={centerMonth}
             onChange={(year, month) =>
-              navigateToMonth(new Date(year, month, 1))
+              navigateToMonth(new Date(Date.UTC(year, month, 1)))
             }
           />
         </div>
@@ -267,7 +261,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
                         ? "left"
                         : "right"
                   }
-                  key={`${month.getFullYear()}-${month.getMonth()}`}
+                  key={`${month.getUTCFullYear()}-${month.getUTCMonth()}`}
                 >
                   <MonthCard
                     isActive={isActive}
@@ -275,7 +269,7 @@ export default function CalendarView({ tasks }: { tasks: CalendarTask[] }) {
                     onSelectDay={setSelectedDay}
                     selectedDay={selectedDay}
                     tasksByDay={tasksByDay}
-                    today={now}
+                    today={today}
                   />
                   {!monthTransition && isNeighbor ? (
                     <button
@@ -336,7 +330,7 @@ function YearMonthPicker({
 }) {
   const pickerRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const [viewYear, setViewYear] = useState(month.getFullYear());
+  const [viewYear, setViewYear] = useState(month.getUTCFullYear());
 
   useEffect(() => {
     if (!isOpen) {
@@ -366,7 +360,7 @@ function YearMonthPicker({
 
   function togglePicker() {
     if (!isOpen) {
-      setViewYear(month.getFullYear());
+      setViewYear(month.getUTCFullYear());
     }
 
     setIsOpen((currentValue) => !currentValue);
@@ -420,8 +414,8 @@ function YearMonthPicker({
           <div className="grid grid-cols-4 gap-2">
             {Array.from({ length: 12 }, (_, monthIndex) => {
               const selected =
-                viewYear === month.getFullYear() &&
-                monthIndex === month.getMonth();
+                viewYear === month.getUTCFullYear() &&
+                monthIndex === month.getUTCMonth();
 
               return (
                 <button
@@ -518,7 +512,7 @@ function MonthCard({
               role="gridcell"
               type="button"
             >
-              <span className="relative z-10">{day.getDate()}</span>
+              <span className="relative z-10">{day.getUTCDate()}</span>
               {dayTasks.length > 0 ? <TaskStatusDots tasks={dayTasks} /> : null}
             </button>
           );
@@ -644,7 +638,7 @@ function DayTasksDialog({
                     <p className="mt-2 text-sm text-[var(--muted-foreground)]">
                       截止时间：
                       {task.dueDate
-                        ? formatFullDateTime(task.dueDate)
+                        ? beijingDateTimeFormatter.format(task.dueDate)
                         : "未设置"}
                     </p>
                   </div>
@@ -812,8 +806,8 @@ function RecentTimeline({ now, tasks }: { now: Date; tasks: CalendarTask[] }) {
             const lastDueDate = new Date(group.lastDueMs);
             const timeLabel =
               group.firstDueMs === group.lastDueMs
-                ? formatTimelineTime(firstDueDate)
-                : `${formatTimelineTime(firstDueDate)}–${formatTimeOnly(lastDueDate)}`;
+                ? beijingDateTimeFormatter.format(firstDueDate)
+                : `${beijingDateTimeFormatter.format(firstDueDate)}–${beijingTimeFormatter.format(lastDueDate)}`;
             const eventStyle: CSSProperties = {
               left: `calc(1rem + (100% - 2rem) * ${group.position / 100})`,
               top: rowTops[group.row]
@@ -917,30 +911,25 @@ function CalendarGlyph() {
   );
 }
 
-function addMonths(date: Date, offset: number) {
-  return new Date(date.getFullYear(), date.getMonth() + offset, 1);
-}
-
 function isSameMonth(left: Date, right: Date) {
   return (
-    left.getFullYear() === right.getFullYear() &&
-    left.getMonth() === right.getMonth()
+    left.getUTCFullYear() === right.getUTCFullYear() &&
+    left.getUTCMonth() === right.getUTCMonth()
   );
 }
 
 function getMonthDays(month: Date): Array<Date | null> {
-  const year = month.getFullYear();
-  const monthIndex = month.getMonth();
-  const firstDay = new Date(year, monthIndex, 1);
-  const mondayFirstOffset = (firstDay.getDay() + 6) % 7;
-  const dayCount = new Date(year, monthIndex + 1, 0).getDate();
+  const year = month.getUTCFullYear();
+  const monthIndex = month.getUTCMonth();
+  const mondayFirstOffset = (month.getUTCDay() + 6) % 7;
+  const dayCount = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
   const days: Array<Date | null> = Array.from(
     { length: mondayFirstOffset },
     () => null
   );
 
   for (let day = 1; day <= dayCount; day += 1) {
-    days.push(new Date(year, monthIndex, day));
+    days.push(new Date(Date.UTC(year, monthIndex, day)));
   }
 
   while (days.length % 7 !== 0) {
@@ -951,50 +940,22 @@ function getMonthDays(month: Date): Array<Date | null> {
 }
 
 function getDateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
 
   return `${year}-${month}-${day}`;
 }
 
 function formatYearMonth(date: Date) {
-  return `${date.getFullYear()}年${date.getMonth() + 1}月`;
+  return `${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月`;
 }
 
 function formatChineseDate(date: Date) {
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+  return `${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月${date.getUTCDate()}日`;
 }
 
 function formatDateKeyChinese(value: string) {
   const [year, month, day] = value.split("-").map(Number);
   return `${year}年${month}月${day}日`;
-}
-
-function formatFullDateTime(date: Date) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
-}
-
-function formatTimelineTime(date: Date) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
-}
-
-function formatTimeOnly(date: Date) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
 }

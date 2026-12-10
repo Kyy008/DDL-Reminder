@@ -15,12 +15,20 @@ import {
   DAY_MS,
   DeadlineStatus,
   DEFAULT_APPROACHING_THRESHOLD_MS,
+  DEFAULT_TIME_ZONE,
   DEFAULT_URGENT_THRESHOLD_MS,
   getDeadlineStatus,
   getRemainingTimeParts,
   HOUR_MS,
   MINUTE_MS
 } from "@/lib/deadline";
+import {
+  beijingDateTimeFormatter,
+  beijingTimeFormatter,
+  fromBeijingCalendarDate,
+  getCalendarMonth,
+  toBeijingCalendarDate
+} from "@/lib/beijing-time";
 import { TaskStatusValue } from "@/lib/task-constants";
 import CalendarView from "./calendar-view";
 
@@ -49,8 +57,7 @@ type TaskFormState = {
   hasDeadline: boolean;
   title: string;
   description: string;
-  startAt: string;
-  dueAt: string;
+  dueAt: Date | null;
 };
 
 type DurationValue = {
@@ -75,6 +82,7 @@ type ReminderThresholds = {
 type ApiTaskResponse = {
   task?: TaskDto;
   tasks?: TaskDto[];
+  serverNowMs?: number;
   error?: string;
   issues?: Array<{
     message: string;
@@ -101,14 +109,6 @@ type SidebarIconName =
   | "menu"
   | "settings"
   | "view";
-
-const EMPTY_FORM = {
-  hasDeadline: true,
-  title: "",
-  description: "",
-  startAt: "",
-  dueAt: ""
-};
 
 const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   emailReminderEnabled: true,
@@ -159,7 +159,13 @@ const STATUS_META: Record<
   }
 };
 
-export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
+export function TaskDashboard({
+  initialServerNowMs,
+  mode
+}: {
+  initialServerNowMs: number;
+  mode: "public" | "manage";
+}) {
   const isManageMode = mode === "manage";
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -168,14 +174,17 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
   const [error, setError] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<WorkspaceAction>("view");
-  const [form, setForm] = useState<TaskFormState>(() => createEmptyForm());
+  const [form, setForm] = useState<TaskFormState>(() =>
+    createEmptyForm(new Date(initialServerNowMs))
+  );
   const [appliedReminderSettings, setAppliedReminderSettings] =
     useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
   const [draftReminderSettings, setDraftReminderSettings] =
     useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
   const [isSettingsLoading, setIsSettingsLoading] = useState(false);
   const [isSettingsSaving, setIsSettingsSaving] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date(initialServerNowMs));
+  const serverClock = useRef({ serverNowMs: initialServerNowMs, sampledAt: 0 });
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(
     null
   );
@@ -197,6 +206,14 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
 
       if (!response.ok) {
         throw new Error(payload.error || "任务加载失败。");
+      }
+
+      if (typeof payload.serverNowMs === "number") {
+        serverClock.current = {
+          serverNowMs: payload.serverNowMs,
+          sampledAt: performance.now()
+        };
+        setNow(new Date(payload.serverNowMs));
       }
 
       setTasks(payload.tasks ?? []);
@@ -273,8 +290,10 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
   }, [loadTasks]);
 
   useEffect(() => {
+    serverClock.current.sampledAt = performance.now();
     const timer = window.setInterval(() => {
-      setNow(new Date());
+      const { serverNowMs, sampledAt } = serverClock.current;
+      setNow(new Date(serverNowMs + performance.now() - sampledAt));
     }, 1000);
 
     return () => {
@@ -370,7 +389,7 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
 
     try {
       const isCreatingTask = editingTaskId === null;
-      const payload = formToPayload(form, isCreatingTask);
+      const payload = formToPayload(form);
       const endpoint = editingTaskId
         ? `/api/tasks/${editingTaskId}`
         : "/api/tasks";
@@ -461,14 +480,13 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
       hasDeadline: task.hasDeadline,
       title: task.title,
       description: task.description ?? "",
-      startAt: task.startDate ? toDatetimeLocalValue(task.startDate) : "",
-      dueAt: task.dueDate ? toDatetimeLocalValue(task.dueDate) : ""
+      dueAt: task.dueDate
     });
   }
 
   function resetForm() {
     setEditingTaskId(null);
-    setForm(createEmptyForm());
+    setForm(createEmptyForm(now));
   }
 
   function switchAction(action: WorkspaceAction) {
@@ -567,6 +585,7 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
               <TaskEditorForm
                 form={form}
                 isSubmitting={isSubmitting}
+                now={now}
                 onChange={setForm}
                 onSubmit={handleSubmit}
                 submitLabel="添加任务"
@@ -577,6 +596,7 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
 
           {activeAction === "calendar" ? (
             <CalendarView
+              now={now}
               tasks={visibleTasks.map((task) => ({
                 id: task.id,
                 title: task.title,
@@ -617,6 +637,7 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
         <EditTaskDialog
           form={form}
           isSubmitting={isSubmitting}
+          now={now}
           onChange={setForm}
           onClose={resetForm}
           onSubmit={handleSubmit}
@@ -631,12 +652,14 @@ export function TaskDashboard({ mode }: { mode: "public" | "manage" }) {
 function EditTaskDialog({
   form,
   isSubmitting,
+  now,
   onChange,
   onClose,
   onSubmit
 }: {
   form: TaskFormState;
   isSubmitting: boolean;
+  now: Date;
   onChange: (update: (currentForm: TaskFormState) => TaskFormState) => void;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -688,6 +711,7 @@ function EditTaskDialog({
         <TaskEditorForm
           form={form}
           isSubmitting={isSubmitting}
+          now={now}
           onChange={onChange}
           onSubmit={onSubmit}
           submitLabel="保存修改"
@@ -703,6 +727,7 @@ function EditTaskDialog({
 function TaskEditorForm({
   form,
   isSubmitting,
+  now,
   onChange,
   onSubmit,
   submitLabel,
@@ -711,6 +736,7 @@ function TaskEditorForm({
 }: {
   form: TaskFormState;
   isSubmitting: boolean;
+  now: Date;
   onChange: (update: (currentForm: TaskFormState) => TaskFormState) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   submitLabel: string;
@@ -762,13 +788,10 @@ function TaskEditorForm({
             name="deadline-mode"
             onChange={() =>
               onChange((currentForm) => {
-                const deadlineFields = !currentForm.dueAt
-                  ? createDefaultDeadlineFields()
-                  : {};
-
                 return {
                   ...currentForm,
-                  ...deadlineFields,
+                  dueAt:
+                    currentForm.dueAt ?? getDefaultDeadlineDate(now, DAY_MS),
                   hasDeadline: true
                 };
               })
@@ -800,6 +823,7 @@ function TaskEditorForm({
           <div className="flex flex-col gap-2 text-sm font-medium">
             <span>截止日期</span>
             <CalendarDatePicker
+              now={now}
               onChange={(dueAt) =>
                 onChange((currentForm) => ({
                   ...currentForm,
@@ -810,8 +834,9 @@ function TaskEditorForm({
             />
           </div>
           <div className="flex flex-col gap-2 text-sm font-medium">
-            <span>截止时间</span>
+            <span>截止时间（北京时间，UTC+8）</span>
             <TimePicker
+              now={now}
               onChange={(dueAt) =>
                 onChange((currentForm) => ({
                   ...currentForm,
@@ -836,25 +861,27 @@ function TaskEditorForm({
 }
 
 function CalendarDatePicker({
+  now,
   onChange,
   value
 }: {
-  onChange: (value: string) => void;
-  value: string;
+  now: Date;
+  onChange: (value: Date) => void;
+  value: Date | null;
 }) {
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const initialDate =
-    parseLocalDateTimeValue(value) ?? getDefaultDeadlineDate();
   const [isOpen, setIsOpen] = useState(false);
-  const [draftDate, setDraftDate] = useState(initialDate);
-  const [visibleMonth, setVisibleMonth] = useState(
-    new Date(initialDate.getFullYear(), initialDate.getMonth(), 1)
+  const [draftDate, setDraftDate] = useState(() =>
+    toBeijingCalendarDate(value ?? getDefaultDeadlineDate(now, HOUR_MS))
   );
+  const [visibleMonth, setVisibleMonth] = useState(() =>
+    getCalendarMonth(draftDate)
+  );
+  const calendarNow = toBeijingCalendarDate(now);
   const calendarDays = getCalendarDays(visibleMonth);
-  const selectedValue = parseLocalDateTimeValue(value);
-  const draftIsValid = draftDate > new Date();
+  const draftIsValid = draftDate > calendarNow;
   const popoverStyle = useFloatingPickerPosition({
     isOpen,
     popoverRef,
@@ -898,21 +925,25 @@ function CalendarDatePicker({
       return;
     }
 
-    const nextDate = parseLocalDateTimeValue(value) ?? getDefaultDeadlineDate();
+    const nextDate = toBeijingCalendarDate(
+      value ?? getDefaultDeadlineDate(now, HOUR_MS)
+    );
 
     setDraftDate(nextDate);
-    setVisibleMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
+    setVisibleMonth(getCalendarMonth(nextDate));
     setIsOpen(true);
   }
 
   function updateDraftDay(day: Date) {
     setDraftDate(
       new Date(
-        day.getFullYear(),
-        day.getMonth(),
-        day.getDate(),
-        draftDate.getHours(),
-        draftDate.getMinutes()
+        Date.UTC(
+          day.getUTCFullYear(),
+          day.getUTCMonth(),
+          day.getUTCDate(),
+          draftDate.getUTCHours(),
+          draftDate.getUTCMinutes()
+        )
       )
     );
   }
@@ -922,7 +953,7 @@ function CalendarDatePicker({
       return;
     }
 
-    onChange(toDatetimeLocalValue(draftDate));
+    onChange(fromBeijingCalendarDate(draftDate));
     setIsOpen(false);
   }
 
@@ -937,7 +968,7 @@ function CalendarDatePicker({
         ref={triggerRef}
         type="button"
       >
-        {selectedValue ? formatDateOnly(selectedValue) : "选择日期"}
+        {value ? formatDateOnly(value) : "选择日期"}
       </button>
 
       {isOpen
@@ -954,13 +985,7 @@ function CalendarDatePicker({
                   aria-label="上一年"
                   className="calendar-jump-button"
                   onClick={() =>
-                    setVisibleMonth(
-                      new Date(
-                        visibleMonth.getFullYear() - 1,
-                        visibleMonth.getMonth(),
-                        1
-                      )
-                    )
+                    setVisibleMonth(getCalendarMonth(visibleMonth, -12))
                   }
                   type="button"
                 >
@@ -970,13 +995,7 @@ function CalendarDatePicker({
                   <button
                     aria-label="上一月"
                     onClick={() =>
-                      setVisibleMonth(
-                        new Date(
-                          visibleMonth.getFullYear(),
-                          visibleMonth.getMonth() - 1,
-                          1
-                        )
-                      )
+                      setVisibleMonth(getCalendarMonth(visibleMonth, -1))
                     }
                     type="button"
                   >
@@ -986,13 +1005,7 @@ function CalendarDatePicker({
                   <button
                     aria-label="下一月"
                     onClick={() =>
-                      setVisibleMonth(
-                        new Date(
-                          visibleMonth.getFullYear(),
-                          visibleMonth.getMonth() + 1,
-                          1
-                        )
-                      )
+                      setVisibleMonth(getCalendarMonth(visibleMonth, 1))
                     }
                     type="button"
                   >
@@ -1003,13 +1016,7 @@ function CalendarDatePicker({
                   aria-label="下一年"
                   className="calendar-jump-button"
                   onClick={() =>
-                    setVisibleMonth(
-                      new Date(
-                        visibleMonth.getFullYear() + 1,
-                        visibleMonth.getMonth(),
-                        1
-                      )
-                    )
+                    setVisibleMonth(getCalendarMonth(visibleMonth, 12))
                   }
                   type="button"
                 >
@@ -1029,7 +1036,8 @@ function CalendarDatePicker({
                     return <span className="calendar-empty-day" key={index} />;
                   }
 
-                  const disabled = isPastCalendarDay(day);
+                  const disabled =
+                    day.getTime() + DAY_MS <= calendarNow.getTime();
                   const selected = isSamePickerDay(day, draftDate);
 
                   return (
@@ -1040,7 +1048,7 @@ function CalendarDatePicker({
                       onClick={() => updateDraftDay(day)}
                       type="button"
                     >
-                      {day.getDate()}
+                      {day.getUTCDate()}
                     </button>
                   );
                 })}
@@ -1191,25 +1199,26 @@ function useFloatingPickerPosition({
 }
 
 function TimePicker({
+  now,
   onChange,
   value
 }: {
-  onChange: (value: string) => void;
-  value: string;
+  now: Date;
+  onChange: (value: Date) => void;
+  value: Date | null;
 }) {
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const initialDate =
-    parseLocalDateTimeValue(value) ?? getDefaultDeadlineDate();
   const [isOpen, setIsOpen] = useState(false);
-  const [draftDate, setDraftDate] = useState(initialDate);
-  const selectedValue = parseLocalDateTimeValue(value);
-  const draftIsValid = draftDate > new Date();
+  const [draftDate, setDraftDate] = useState(() =>
+    toBeijingCalendarDate(value ?? getDefaultDeadlineDate(now, HOUR_MS))
+  );
+  const draftIsValid = draftDate > toBeijingCalendarDate(now);
   const minuteOptions = Array.from(
     new Set([
       ...Array.from({ length: 12 }, (_, index) => index * 5),
-      draftDate.getMinutes()
+      draftDate.getUTCMinutes()
     ])
   ).sort((left, right) => left - right);
   const popoverStyle = useFloatingPickerPosition({
@@ -1255,7 +1264,9 @@ function TimePicker({
       return;
     }
 
-    setDraftDate(parseLocalDateTimeValue(value) ?? getDefaultDeadlineDate());
+    setDraftDate(
+      toBeijingCalendarDate(value ?? getDefaultDeadlineDate(now, HOUR_MS))
+    );
     setIsOpen(true);
   }
 
@@ -1263,9 +1274,9 @@ function TimePicker({
     const nextDate = new Date(draftDate);
 
     if (part === "hour") {
-      nextDate.setHours(Number(nextValue));
+      nextDate.setUTCHours(Number(nextValue), nextDate.getUTCMinutes(), 0, 0);
     } else {
-      nextDate.setMinutes(Number(nextValue));
+      nextDate.setUTCMinutes(Number(nextValue), 0, 0);
     }
 
     setDraftDate(nextDate);
@@ -1276,7 +1287,7 @@ function TimePicker({
       return;
     }
 
-    onChange(toDatetimeLocalValue(draftDate));
+    onChange(fromBeijingCalendarDate(draftDate));
     setIsOpen(false);
   }
 
@@ -1291,7 +1302,7 @@ function TimePicker({
         ref={triggerRef}
         type="button"
       >
-        {selectedValue ? formatTimeOnly(selectedValue) : "选择时间"}
+        {value ? beijingTimeFormatter.format(value) : "选择时间"}
       </button>
 
       {isOpen
@@ -1310,7 +1321,7 @@ function TimePicker({
                     onChange={(event) =>
                       updateDraftTime("hour", event.target.value)
                     }
-                    value={String(draftDate.getHours()).padStart(2, "0")}
+                    value={String(draftDate.getUTCHours()).padStart(2, "0")}
                   >
                     {Array.from({ length: 24 }, (_, hour) => {
                       const optionValue = String(hour).padStart(2, "0");
@@ -1329,7 +1340,7 @@ function TimePicker({
                     onChange={(event) =>
                       updateDraftTime("minute", event.target.value)
                     }
-                    value={String(draftDate.getMinutes()).padStart(2, "0")}
+                    value={String(draftDate.getUTCMinutes()).padStart(2, "0")}
                   >
                     {minuteOptions.map((minute) => {
                       const optionValue = String(minute).padStart(2, "0");
@@ -2071,10 +2082,13 @@ function TaskCard({
             <div className="mb-3 grid gap-3 text-sm sm:grid-cols-3">
               <InfoPill
                 label="添加时间"
-                value={formatDateTime(task.startDate)}
+                value={beijingDateTimeFormatter.format(task.startDate)}
               />
               <InfoPill label="剩余时间" value={task.remainingText} />
-              <InfoPill label="截止时间" value={formatDateTime(task.dueDate)} />
+              <InfoPill
+                label="截止时间（北京时间）"
+                value={beijingDateTimeFormatter.format(task.dueDate)}
+              />
             </div>
           ) : (
             <div className="text-sm">
@@ -2442,60 +2456,36 @@ function formatDuration(totalMs: number) {
   return parts.slice(0, 2).join(" ");
 }
 
-function parseLocalDateTimeValue(value: string) {
-  const date = new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function getDefaultDeadlineDate() {
-  const defaultDate = new Date(Date.now() + HOUR_MS);
-
-  defaultDate.setSeconds(0, 0);
-  defaultDate.setMinutes(Math.ceil(defaultDate.getMinutes() / 5) * 5);
-
-  return defaultDate;
+function getDefaultDeadlineDate(now: Date, offsetMs: number) {
+  const minutes = Math.floor((now.getTime() + offsetMs) / MINUTE_MS);
+  return new Date(Math.ceil(minutes / 5) * 5 * MINUTE_MS);
 }
 
 function isSamePickerDay(left: Date, right: Date) {
   return (
-    left.getFullYear() === right.getFullYear() &&
-    left.getMonth() === right.getMonth() &&
-    left.getDate() === right.getDate()
+    left.getUTCFullYear() === right.getUTCFullYear() &&
+    left.getUTCMonth() === right.getUTCMonth() &&
+    left.getUTCDate() === right.getUTCDate()
   );
-}
-
-function isPastCalendarDay(date: Date) {
-  const dayEnd = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-    23,
-    59,
-    59,
-    999
-  );
-
-  return dayEnd <= new Date();
 }
 
 function getCalendarDays(visibleMonth: Date): Array<Date | null> {
-  const year = visibleMonth.getFullYear();
-  const month = visibleMonth.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const year = visibleMonth.getUTCFullYear();
+  const month = visibleMonth.getUTCMonth();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
   return [
-    ...Array.from({ length: firstDay.getDay() }, () => null),
+    ...Array.from({ length: visibleMonth.getUTCDay() }, () => null),
     ...Array.from(
       { length: daysInMonth },
-      (_, index) => new Date(year, month, index + 1)
+      (_, index) => new Date(Date.UTC(year, month, index + 1))
     )
   ];
 }
 
 function getMonthTitle(date: Date) {
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "UTC",
     month: "long",
     year: "numeric"
   }).format(date);
@@ -2503,53 +2493,19 @@ function getMonthTitle(date: Date) {
 
 function formatDateOnly(date: Date) {
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: DEFAULT_TIME_ZONE,
     day: "2-digit",
     month: "2-digit",
     year: "numeric"
   }).format(date);
 }
 
-function formatTimeOnly(date: Date) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    hour12: false,
-    minute: "2-digit"
-  }).format(date);
-}
-
-function formatDateTime(date: Date) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
-}
-
-function toDatetimeLocalValue(date: Date) {
-  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-
-  return localDate.toISOString().slice(0, 16);
-}
-
-function createEmptyForm(): TaskFormState {
+function createEmptyForm(now: Date): TaskFormState {
   return {
-    ...EMPTY_FORM,
-    ...createDefaultDeadlineFields()
-  };
-}
-
-function createDefaultDeadlineFields() {
-  const startAt = new Date();
-  const dueAt = new Date(startAt.getTime() + 24 * 60 * 60 * 1000);
-
-  dueAt.setSeconds(0, 0);
-  dueAt.setMinutes(Math.ceil(dueAt.getMinutes() / 5) * 5);
-
-  return {
-    startAt: toDatetimeLocalValue(startAt),
-    dueAt: toDatetimeLocalValue(dueAt)
+    hasDeadline: true,
+    title: "",
+    description: "",
+    dueAt: getDefaultDeadlineDate(now, DAY_MS)
   };
 }
 
@@ -2621,31 +2577,12 @@ function formatDurationValue(duration: DurationValue) {
   return `${duration.days} 天 ${duration.hours} 小时 ${duration.minutes} 分钟`;
 }
 
-function formToPayload(form: TaskFormState, isCreatingTask: boolean) {
-  if (!form.hasDeadline) {
-    return {
-      title: form.title,
-      description: form.description,
-      hasDeadline: false,
-      startAt: null,
-      dueAt: null
-    };
-  }
-
-  const payload = {
+function formToPayload(form: TaskFormState) {
+  return {
     title: form.title,
     description: form.description,
-    hasDeadline: true,
-    dueAt: new Date(form.dueAt).toISOString()
-  };
-
-  if (isCreatingTask || !form.startAt) {
-    return payload;
-  }
-
-  return {
-    ...payload,
-    startAt: new Date(form.startAt).toISOString()
+    hasDeadline: form.hasDeadline,
+    dueAt: form.hasDeadline ? form.dueAt?.toISOString() : null
   };
 }
 

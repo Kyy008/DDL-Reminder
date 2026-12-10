@@ -58,7 +58,11 @@ describe("tasks route", () => {
     const response = await GET();
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ tasks });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({
+      tasks,
+      serverNowMs: expect.any(Number)
+    });
     expect(mocks.prisma.task.findMany).toHaveBeenCalledWith({
       where: {
         userId: "user_1"
