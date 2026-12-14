@@ -1830,7 +1830,7 @@ function TaskList({
 
   return (
     <section
-      className={`task-list-enter grid gap-4 ${
+      className={`task-list-enter grid grid-cols-1 gap-4 ${
         layout === "grid" ? "xl:grid-cols-2" : ""
       }`}
     >
@@ -1909,7 +1909,7 @@ function TaskCard({
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="break-words text-2xl font-semibold leading-tight">
+              <h2 className="wrap-anywhere text-2xl font-semibold leading-tight">
                 {task.title}
               </h2>
               <span
@@ -1919,7 +1919,7 @@ function TaskCard({
               </span>
             </div>
             {task.description ? (
-              <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--muted-foreground)]">
+              <p className="mt-3 whitespace-pre-wrap wrap-anywhere text-sm leading-6 text-[var(--muted-foreground)]">
                 {task.description}
               </p>
             ) : null}
@@ -2094,17 +2094,17 @@ function ConfirmDialog({
       <section
         aria-describedby="confirm-dialog-message"
         aria-modal="true"
-        className="dialog-panel glass-panel w-[min(380px,calc(100vw-2rem))] rounded-lg border border-[var(--border)] p-6 text-center shadow-[0_22px_60px_rgba(0,0,0,0.42)]"
+        className="dialog-panel glass-panel flex max-h-[calc(100dvh-2rem)] w-[min(380px,calc(100vw-2rem))] flex-col rounded-lg border border-[var(--border)] p-6 text-center shadow-[0_22px_60px_rgba(0,0,0,0.42)]"
         ref={dialogRef}
         role="dialog"
       >
         <p
-          className="text-base font-bold leading-7"
+          className="overflow-y-auto wrap-anywhere text-base font-bold leading-7"
           id="confirm-dialog-message"
         >
           {message}
         </p>
-        <div className="mt-6 flex justify-center gap-3">
+        <div className="mt-6 flex shrink-0 justify-center gap-3">
           <button
             autoFocus
             className="inline-flex h-10 min-w-20 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--panel-strong)] px-4 text-sm font-semibold transition hover:bg-[var(--muted)] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
