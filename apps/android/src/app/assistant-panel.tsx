@@ -788,11 +788,11 @@ function TaskPreview({
   return (
     <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--field)] p-3 text-xs leading-6">
       <p className="mb-1 text-[var(--muted-foreground)]">{label}</p>
-      <p className="break-words text-sm font-semibold">{task.title}</p>
+      <p className="wrap-anywhere text-sm font-semibold">{task.title}</p>
       <dl className="mt-2 space-y-1">
         <div>
           <dt className="inline text-[var(--muted-foreground)]">描述：</dt>
-          <dd className="inline whitespace-pre-wrap break-words">
+          <dd className="inline whitespace-pre-wrap wrap-anywhere">
             {task.description || "无"}
           </dd>
         </div>

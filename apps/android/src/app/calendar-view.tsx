@@ -754,7 +754,7 @@ function DayTasksDialog({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="break-words font-semibold">
+                      <h3 className="wrap-anywhere font-semibold">
                         {task.title}
                       </h3>
                       <span
@@ -1105,7 +1105,7 @@ function MobileTimelineTask({ now, task }: { now: Date; task: CalendarTask }) {
       />
       <div className="calendar-mobile-timeline-card">
         <div className="calendar-mobile-timeline-heading flex min-w-0 items-start justify-between gap-3">
-          <h3 className="min-w-0 break-words text-sm font-semibold leading-5">
+          <h3 className="min-w-0 wrap-anywhere text-sm font-semibold leading-5">
             {task.title}
           </h3>
           <span
